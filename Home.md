@@ -95,6 +95,142 @@ To precisely represent _local_unwind flow, our proposed solution is:
 * The local_unwind catchpad will be handled the same way as  _except-handler; it will not become a funclet, instead it’s demoted to a normal label in parent function.
 * During LLVM BE code-gen and code layout pass, the Catchpad (local_unwind dispatching) block must be assigned the same EH state as the original goto target so that the local unwinding can be correctly landing at the right EH scope.  
 
+For example, the IR of above example today is briefly listed below.  
 
+***
+> define dso_local i32 @main() #0 personality i8* bitcast (i32 (...)* @__C_specific_handler  
+>    ..  
+> %28 = invoke i32 bitcast (i32 (...)* @RtlRaiseException to  
+>          to label %29 unwind label %35,   
+> ; <`label`>:29:                                     ; preds = %27  
+>   br label %30, 
+>  
+> ; <`label`>:30:                                     ; preds = %29, %15  
+>   %31 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 0, i8* %31) #7  
+>           to label %32 unwind label %39,   
+>  
+> ; <`label`>:32:                                     ; preds = %30  
+>   %33 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 0, i8* %33) #7  
+>           to label %34 unwind label %43,   
+>  
+> ; <`label`>:34:                                     ; preds = %32  
+>   br label %53,   
+>  
+> ; <`label`>:35:                                     ; preds = %27  
+>   %36 = cleanuppad within none [],   
+>   %37 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 1, i8* %37) #7 [ "funclet"(token %36) ]  
+>           to label %38 unwind label %39,   
+>  
+> ; <`label`>:38:                                     ; preds = %35  
+>   cleanupret from %36 unwind label %39,   
+>  
+> ; <`label`>:39:                                     ; preds = %38, %35, %30  
+>   %40 = cleanuppad within none [],   
+>   %41 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 1, i8* %41) #7 [ "funclet"(token %40) ]  
+>           to label %42 unwind label %43,   
+>  
+> ; <`label`>:42:                                     ; preds = %39  
+>   cleanupret from %40 unwind label %43,  
+>  
+> ; <`label`>:43:                                     ; preds = %42, %39, %32  
+>   %44 = catchswitch within none [label %45] unwind to caller,  
+>  
+> ; <`label`>:45:                                     ; preds = %43  
+>   %46 = catchpad within %44 [i8* bitcast (i32 (i8*, i8*)* @"?filt@0@main@@" to i8*)],  
+>   catchret from %46 to label %47,  
+>  
+> ; <`label`>:47:						   ; preds = %45  
+> //  except handler block  
+>     ..                                 
+>   br label %53, !dbg !155  
+>  
+> ; <`label`>:53:                                     ; preds = %47, %34  
+> // after outer _try block  
+>      .. 
+>   br label %56, !dbg !156  
+>  
+> ; <`label`>:t10:   
+>    ..
+>    ..  
 
+> define internal void @"?fin@0@main@@"(i8, i8* %1) #2 {  
+>    ..  
+>   %2 = blockaddress($main, $t10)  
+>   call void @"?local_unwind@@"(i8* %1, i8* %2)  
+***
+The new IR is illustrated below. Changes are highlighted in **bold**:
+
+***
+> define dso_local i32 @main() #0 personality i8* bitcast (i32 (...)* @__C_specific_handler  
+>    ..  
+> %28 = invoke i32 bitcast (i32 (...)* @RtlRaiseException to  
+>           to label %29 unwind label %35,   
+> ; <`label`>:29:                                     ; preds = %27  
+>   br label %30,   
+> 
+> ; <`label`>:30:                                     ; preds = %29, %15  
+>   %31 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 0, i8* %31) #7  
+>           to label %32 unwind label %39,   
+> 
+> ; <`label`>:32:                                     ; preds = %30  
+>   %33 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 0, i8* %33) #7  
+>           to label %34 unwind label %43,   
+> 
+> ; <`label`>:34:                                     ; preds = %32  
+>   br label %53,  
+> 
+> ; <`label`>:35:                                     ; preds = %27  
+>   %36 = cleanuppad within none [],   
+>   %37 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 1, i8* %37) #7 [ "funclet"(token %36) ]  
+>           to label %38 unwind label %39,   
+> 
+> ; <`label`>:38:                                     ; preds = %35  
+>   cleanupret from %36 unwind label %39,   
+> 
+> ; <`label`>:39:                                     ; preds = %38, %35, %30  
+>   %40 = cleanuppad within none [],   
+>   %41 = call i8* @llvm.localaddress(),   
+>   invoke void @"?fin@0@main@@"(i8 1, i8* %41) #7 [ "funclet"(token %40) ]  
+>           to label %42 unwind label %43,   
+> 
+> ; <`label`>:42:                                     ; preds = %39  
+>   cleanupret from %40 unwind label %43,   
+> 
+> ; <`label`>:43:                                     ; preds = %42, %39, %32  
+>   %44 = catchswitch within none [label %45, **label %60**] unwind to caller,   
+> 
+> ; <`label`>:45:                                     ; preds = %43  
+>   %46 = catchpad within %44 [i8* bitcast (i32 (i8*, i8*)* @"?filt@0@main@@" to i8*)],  
+>   catchret from %46 to label %47,   
+> 
+> ; **<`label`>:60:                                     ; preds = %43**  
+>   **%61 = catchpad within %44** [i8* bitcast (i32 (i8*, i8*)* @"?IsLocalUnwind@0@main@@" to i8*)]  
+>   **catchret from %61 to label %t10**  
+> 
+> ; <`label`>:47:						   ; preds = %45  
+> //  except handler block  
+>     ..                                   
+>   br label %53,   
+> 
+> ; <`label`>:53:                                     ; preds = %47, %34  
+> // after outer _try block  
+>      ..   
+>   br label %56,   
+> 
+> ; <`label`>:t10:   
+>    ..
+>    ..  
+
+> define internal void @"?fin@0@main@@"(i8, i8* %1) #2 {  
+>    ..  
+>   %2 = blockaddress($main, **%60**)  
+>   call void @"?local_unwind@@"(i8* %1, i8* %2)  
+***
 

@@ -400,9 +400,9 @@ A natural way to achieve the rules above in LLVM today is to allow an EH edge ad
 
 This design does not intend to model exception path at instruction level. Instead, the proposed design tracks and reports EH state **at BLOCK-level** to reduce the complexity of flow graph and minimize the performance-impact on CPP code under -EHa option.  Detailed implementation described below.
 
--- Two intrinsic are created to track CPP object scopes; **seh_eha_scope_begin() and seh_eha_scope_end()**.  _scope_begin() is immediately added after ctor() is called and EHStack is pushed. So it must be an invoke, not a call.  With that it's also guaranteed an EH-cleanup-pad is created regardless whether there exists a call in this scope. _scope_end is added before dtor(). These two intrinsics make the computation of Block-State possible in downstream code gen pass, even in the presence of ctor/dtor inlining.  
+-- Two intrinsic are created to track CPP object scopes; **eha_scope_begin() and eha_scope_end()**.  _scope_begin() is immediately added after ctor() is called and EHStack is pushed. So it must be an invoke, not a call.  With that it's also guaranteed an EH-cleanup-pad is created regardless whether there exists a call in this scope. _scope_end is added before dtor(). These two intrinsics make the computation of Block-State possible in downstream code gen pass, even in the presence of ctor/dtor inlining.  
 
- -- Two intrinsic, **seh_eha_try_begin() and seh_eha_try_end()**, are added for C-code to mark _try boundary and to prevent from exceptions being moved across _try boundary.
+ -- Two intrinsic, **seh_try_begin() and seh_try_end()**, are added for C-code to mark _try boundary and to prevent from exceptions being moved across _try boundary.
 
  -- All memory instructions inside a _try are considered as 'volatile' to assure 2nd and 3rd rules for C-code above.  This is a little sub-optimized. But it's acceptable as the amount of code directly under _try is very small.
 

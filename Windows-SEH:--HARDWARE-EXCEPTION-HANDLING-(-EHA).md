@@ -10,7 +10,7 @@ A natural way to achieve the rules above in LLVM today is to allow an EH edge ad
 
 This design does not intend to model exception path at instruction level. Instead, the proposed design tracks and reports EH state **at BLOCK-level** to reduce the complexity of flow graph and minimize the performance-impact on CPP code under -EHa option.  
 
-One of the key element of this design is the ability to compute State number at block-level. Our algorithm is based on the following rationales:
+One key element of this design is the ability to compute State number at block-level. Our algorithm is based on the following rationales:
    
 *    A _try scope is always a **SEME** (Single Entry Multiple Exits) region as jumping into a _try is not allowed.
 *    The single entry must start with a seh_try_begin() invoke with a correct State number that is the initial state of the SEME.
